@@ -1,8 +1,1 @@
-numpy
-ephem
-serial
-matplotlib
-tzdata
-# mysqlclient
-# mysql
-# email
+# PySQM uses only the Python standard library: no runtime dependencies.

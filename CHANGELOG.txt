@@ -1,3 +1,19 @@
+Version 1.0.0
+	general:
+		Rewritten for Python 3 (3.10 or later), using only the standard library.
+		Configuration only through PYSQM_* environment variables (config.py removed).
+		Only the SQM-LE (network) is supported; SQM-LU/serial support removed.
+		Removed plots, statistics file, MySQL, email and data center support.
+		Docker image (python:3-alpine) and Compose files, published to ghcr.io.
+		Periodic upload of the current data file over FTPS (replaces pysqm-cdf).
+	read:
+		Same .dat files, header and record format as before.
+		Local time is UTC plus a fixed offset, computed at the measurement time.
+		Failed measurements are skipped instead of repeating the previous record.
+		Outlier filter now works with negative values (temperatures below 0 C).
+		Fixed SQM-LE network discovery.
+
+
 Version 0.3.1
 	general:
 		Disable by default datacenter

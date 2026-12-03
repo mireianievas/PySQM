@@ -1,0 +1,16 @@
+name: <categoria>-<servizio>
+
+services:
+
+  app:
+    image: ghcr.io/societa-astronomica-g-v-schiaparelli/pysqm:latest
+    restart: unless-stopped
+    env_file:
+      - app.env
+    volumes:
+      - ./data:/app/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
