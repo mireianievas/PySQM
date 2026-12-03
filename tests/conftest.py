@@ -27,6 +27,7 @@ class FakeSQMLE(socketserver.ThreadingTCPServer):
         self.answers = {b"ix": IX, b"cx": CX, b"rx": RX}
         self.garbage = 0
         self.close_after_answer = False
+        self.stale = b""
         self.commands: list[bytes] = []
         self.connections = 0
 
@@ -43,6 +44,9 @@ class _Handler(socketserver.BaseRequestHandler):
         server.connections += 1
         while command := self.request.recv(2):
             server.commands.append(command)
+            if server.stale:
+                self.request.sendall(server.stale)
+                server.stale = b""
             if server.garbage:
                 server.garbage -= 1
                 self.request.sendall(b"garbage\r\n")

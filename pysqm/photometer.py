@@ -61,7 +61,8 @@ class Photometer:
             temperature=self.filtered_mean(temperature),
             counts=self.filtered_mean(counts),
             frequency=self.filtered_mean(frequency),
-            msas=-2.5 * math.log10(self.filtered_mean(flux)),
+            # Adding 0.0 turns -0.0 (saturated sensor, 0 mag) into 0.0, so it is not written as "-0.000".
+            msas=-2.5 * math.log10(self.filtered_mean(flux)) + 0.0,
         )
 
     @staticmethod

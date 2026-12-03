@@ -82,7 +82,9 @@ class Application:
         while True:
             try:
                 device.connect()
-                return device.read_metadata()
+                metadata = device.read_metadata()
+                logger.info("Connected to SQM-LE at %s", device.address)
+                return metadata
             except (OSError, DeviceError) as exc:
                 logger.error("Cannot connect to the photometer: %s; retrying in %d s", exc, RECONNECT_DELAY)
                 device.close()

@@ -35,3 +35,14 @@ def test_measure(fake_sqm):
     assert measurement.frequency == 2
     assert measurement.counts == 0
     assert measurement.utc.tzinfo is timezone.utc
+
+
+def test_saturated_sensor_is_not_negative_zero(fake_sqm):
+    fake_sqm.answers[b"rx"] = "r, 00.00m,0000579292Hz,0000000000c,0000000.000s, 026.1C"
+    device = SQMLE("127.0.0.1", port=fake_sqm.server_address[1], timeout=2)
+    device.connect()
+    try:
+        measurement = Photometer(device, measures=1, pause=0).measure()
+    finally:
+        device.close()
+    assert f"{measurement.msas:.3f}" == "0.000"

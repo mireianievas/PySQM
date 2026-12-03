@@ -10,6 +10,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_PORT = 10001
 DISCOVERY_PORT = 30718
+ANSWER_PREFIXES = ("i,", "c,", "r,")
 
 
 class DeviceError(Exception):
@@ -86,7 +87,7 @@ class SQMLE:
         """Open the connection, discovering the device first if no address was given."""
         if not self.__address:
             self.__address = self.discover()
-        logger.info("Connecting to SQM-LE at %s:%d", self.__address, self.__port)
+        logger.debug("Connecting to SQM-LE at %s:%d", self.__address, self.__port)
         self.__socket = socket.create_connection((self.__address, self.__port), timeout=self.__timeout)
         # Reset the connection on close instead of lingering: the device only accepts one client at a time.
         self.__socket.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
@@ -185,7 +186,7 @@ class SQMLE:
         error: Exception | None = None
         for attempt in range(1, self.__retries + 1):
             try:
-                line = self.__exchange(command)
+                line = self.__exchange(command, prefix)
                 if not line.startswith(prefix):
                     raise DeviceError(f"unexpected answer to {command!r}: {line!r}")
                 validate(line)
@@ -202,8 +203,12 @@ class SQMLE:
                 time.sleep(self.__retry_pause)
         raise DeviceError(f"no valid answer to {command!r} after {self.__retries} attempts: {error}")
 
-    def __exchange(self, command: str) -> str:
-        """Discard stale input, send a command and read one answer line."""
+    def __exchange(self, command: str, prefix: str) -> str:
+        """
+        Discard stale input, send a command and read its answer line.
+
+        Answers to other commands, left over from a previous connection, are skipped.
+        """
         if self.__socket is None:
             raise DeviceError("not connected")
         if not self.__drain():
@@ -211,6 +216,14 @@ class SQMLE:
             logger.debug("Connection closed by the device while idle, reconnecting")
             self.reset()
         self.__socket.sendall(command.encode("ascii"))
+        while True:
+            line = self.__read_line()
+            if line and (line.startswith(prefix) or line[:2] not in ANSWER_PREFIXES):
+                return line
+            logger.debug("Skipping stale answer: %s", line)
+
+    def __read_line(self) -> str:
+        """Read one line from the device."""
         while b"\n" not in self.__buffer:
             chunk = self.__socket.recv(256)
             if not chunk:

@@ -62,6 +62,18 @@ def test_reconnects_silently_after_idle_close(fake_sqm, caplog):
     assert "failed" not in caplog.text
 
 
+def test_skips_stale_answer(fake_sqm, caplog):
+    fake_sqm.stale = RX.encode() + b",00003290\r\n"
+    device = connect(fake_sqm)
+    try:
+        metadata = device.read_metadata()
+    finally:
+        device.close()
+    assert metadata.ix_readout == IX
+    assert fake_sqm.commands == [b"ix", b"cx", b"rx"]
+    assert "failed" not in caplog.text
+
+
 def test_gives_up_after_retries(fake_sqm):
     fake_sqm.garbage = 10
     device = connect(fake_sqm, retries=2)
