@@ -1,0 +1,9 @@
+# Usage instructions:
+#   docker compose -f compose.yaml -f compose-local.yaml up -d --build
+
+name: pysqm-local
+
+services:
+  app:
+    build: .
+    image: pysqm:local
