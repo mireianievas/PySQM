@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 from pysqm.device import SQMLE, DeviceError, Reading
@@ -45,6 +47,19 @@ def test_retry_after_garbage(fake_sqm):
     finally:
         device.close()
     assert len(fake_sqm.commands) == 3
+
+
+def test_reconnects_silently_after_idle_close(fake_sqm, caplog):
+    fake_sqm.close_after_answer = True
+    device = connect(fake_sqm)
+    try:
+        for _ in range(3):
+            assert device.read().msas == pytest.approx(19.29)
+            time.sleep(0.1)
+    finally:
+        device.close()
+    assert fake_sqm.connections == 3
+    assert "failed" not in caplog.text
 
 
 def test_gives_up_after_retries(fake_sqm):

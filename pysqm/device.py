@@ -206,7 +206,10 @@ class SQMLE:
         """Discard stale input, send a command and read one answer line."""
         if self.__socket is None:
             raise DeviceError("not connected")
-        self.__drain()
+        if not self.__drain():
+            # The device drops connections left idle for a few seconds, e.g. during the pause between readings.
+            logger.debug("Connection closed by the device while idle, reconnecting")
+            self.reset()
         self.__socket.sendall(command.encode("ascii"))
         while b"\n" not in self.__buffer:
             chunk = self.__socket.recv(256)
@@ -216,14 +219,24 @@ class SQMLE:
         line, _, self.__buffer = self.__buffer.partition(b"\n")
         return line.decode("ascii", errors="replace").strip()
 
-    def __drain(self) -> None:
-        """Drop any unread data, such as late answers to a previous command."""
+    def __drain(self) -> bool:
+        """
+        Drop any unread data, such as late answers to a previous command.
+
+        Returns
+        -------
+        bool
+            Whether the connection is still open.
+        """
         self.__buffer = b""
         self.__socket.setblocking(False)
         try:
             while self.__socket.recv(256):
                 pass
+            return False
         except (BlockingIOError, InterruptedError):
-            pass
+            return True
+        except OSError:
+            return False
         finally:
             self.__socket.settimeout(self.__timeout)
