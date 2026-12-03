@@ -56,7 +56,7 @@ class Application:
         device = SQMLE(settings.device_addr)
         uploader: FTPSUploader | None = None
         try:
-            metadata = self.__connect(device)
+            metadata = self.__read_metadata(device)
             datafile = DataFile(settings, metadata)
             if settings.ftp_enabled:
                 uploader = FTPSUploader(settings, datafile)
@@ -73,21 +73,18 @@ class Application:
         finally:
             if uploader is not None:
                 uploader.stop()
-            device.close()
         return 0
 
     @staticmethod
-    def __connect(device: SQMLE) -> Metadata:
-        """Connect to the device and read its metadata, retrying until it answers."""
+    def __read_metadata(device: SQMLE) -> Metadata:
+        """Read the device metadata, retrying until it answers."""
         while True:
             try:
-                device.connect()
                 metadata = device.read_metadata()
                 logger.info("Connected to SQM-LE at %s", device.address)
                 return metadata
-            except (OSError, DeviceError) as exc:
-                logger.error("Cannot connect to the photometer: %s; retrying in %d s", exc, RECONNECT_DELAY)
-                device.close()
+            except DeviceError as exc:
+                logger.error("Cannot read the photometer: %s; retrying in %d s", exc, RECONNECT_DELAY)
                 time.sleep(RECONNECT_DELAY)
 
     @staticmethod
@@ -99,12 +96,8 @@ class Application:
             try:
                 measurement = photometer.measure()
             except DeviceError as exc:
-                logger.error("Measurement failed: %s; reconnecting in %d s", exc, RECONNECT_DELAY)
+                logger.error("Measurement failed: %s; retrying in %d s", exc, RECONNECT_DELAY)
                 time.sleep(RECONNECT_DELAY)
-                try:
-                    device.reset()
-                except OSError as exc:
-                    logger.error("Reconnection failed: %s", exc)
                 continue
             datafile.write(measurement)
             logger.info("%s", datafile.format_record(measurement).rstrip())

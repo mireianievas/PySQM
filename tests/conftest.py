@@ -26,7 +26,6 @@ class FakeSQMLE(socketserver.ThreadingTCPServer):
         super().__init__(("127.0.0.1", 0), _Handler)
         self.answers = {b"ix": IX, b"cx": CX, b"rx": RX}
         self.garbage = 0
-        self.close_after_answer = False
         self.stale = b""
         self.commands: list[bytes] = []
         self.connections = 0
@@ -52,8 +51,6 @@ class _Handler(socketserver.BaseRequestHandler):
                 self.request.sendall(b"garbage\r\n")
             else:
                 self.request.sendall(server.answers[command].encode() + b"\r\n")
-            if server.close_after_answer:
-                return
 
 
 @pytest.fixture

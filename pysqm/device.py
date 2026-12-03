@@ -2,7 +2,6 @@
 
 import logging
 import socket
-import struct
 import time
 from dataclasses import dataclass
 
@@ -45,8 +44,9 @@ class SQMLE:
     """
     SQM-LE photometer reachable over the network.
 
-    The device accepts a single TCP connection and answers each two-letter command with one line terminated by
-    ``\\r\\n``. Every command is retried, reopening the connection between attempts.
+    The device serves a single TCP connection at a time and answers each command with one line terminated by
+    ``\\r\\n``. As recommended by the manufacturer, every command uses its own short connection, closed as soon as
+    the answer is read, so that other programs can access the device between readings. Failed commands are retried.
 
     Parameters
     ----------
@@ -59,7 +59,7 @@ class SQMLE:
     retries : int, optional
         Attempts for each command before giving up.
     retry_pause : float, optional
-        Seconds to wait before and after reopening the connection on a failed attempt.
+        Seconds to wait between two attempts.
     """
 
     def __init__(
@@ -68,44 +68,18 @@ class SQMLE:
         port: int = DEFAULT_PORT,
         timeout: float = 20,
         retries: int = 10,
-        retry_pause: float = 1,
+        retry_pause: float = 2,
     ) -> None:
         self.__address = address
         self.__port = port
         self.__timeout = timeout
         self.__retries = retries
         self.__retry_pause = retry_pause
-        self.__socket: socket.socket | None = None
-        self.__buffer = b""
 
     @property
     def address(self) -> str:
-        """Address of the device, known after :meth:`connect` when discovery was used."""
+        """Address of the device, known after the first command when discovery was used."""
         return self.__address
-
-    def connect(self) -> None:
-        """Open the connection, discovering the device first if no address was given."""
-        if not self.__address:
-            self.__address = self.discover()
-        logger.debug("Connecting to SQM-LE at %s:%d", self.__address, self.__port)
-        self.__socket = socket.create_connection((self.__address, self.__port), timeout=self.__timeout)
-        # Reset the connection on close instead of lingering: the device only accepts one client at a time.
-        self.__socket.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
-        self.__buffer = b""
-
-    def close(self) -> None:
-        """Close the connection, if open."""
-        if self.__socket is not None:
-            try:
-                self.__socket.close()
-            finally:
-                self.__socket = None
-
-    def reset(self) -> None:
-        """Reopen the connection."""
-        self.close()
-        time.sleep(0.1)
-        self.connect()
 
     def read_metadata(self) -> Metadata:
         """Read the identification (``ix``), calibration (``cx``) and a test reading (``rx``)."""
@@ -183,10 +157,12 @@ class SQMLE:
 
     def __query(self, command: str, prefix: str, validate) -> str:
         """Send a command and return its validated answer, retrying on failure."""
+        if not self.__address:
+            self.__address = self.discover()
         error: Exception | None = None
         for attempt in range(1, self.__retries + 1):
             try:
-                line = self.__exchange(command, prefix)
+                line = self.__request(command, prefix)
                 if not line.startswith(prefix):
                     raise DeviceError(f"unexpected answer to {command!r}: {line!r}")
                 validate(line)
@@ -196,60 +172,25 @@ class SQMLE:
                 logger.warning("Attempt %d/%d of %r failed: %s", attempt, self.__retries, command, exc)
             if attempt < self.__retries:
                 time.sleep(self.__retry_pause)
-                try:
-                    self.reset()
-                except OSError as exc:
-                    logger.warning("Reconnection failed: %s", exc)
-                time.sleep(self.__retry_pause)
         raise DeviceError(f"no valid answer to {command!r} after {self.__retries} attempts: {error}")
 
-    def __exchange(self, command: str, prefix: str) -> str:
+    def __request(self, command: str, prefix: str) -> str:
         """
-        Discard stale input, send a command and read its answer line.
+        Open a connection, send a command and return its answer line.
 
-        Answers to other commands, left over from a previous connection, are skipped.
+        Answers to other commands, left over by a client that was interrupted before reading them, are skipped.
         """
-        if self.__socket is None:
-            raise DeviceError("not connected")
-        if not self.__drain():
-            # The device drops connections left idle for a few seconds, e.g. during the pause between readings.
-            logger.debug("Connection closed by the device while idle, reconnecting")
-            self.reset()
-        self.__socket.sendall(command.encode("ascii"))
-        while True:
-            line = self.__read_line()
-            if line and (line.startswith(prefix) or line[:2] not in ANSWER_PREFIXES):
-                return line
-            logger.debug("Skipping stale answer: %s", line)
-
-    def __read_line(self) -> str:
-        """Read one line from the device."""
-        while b"\n" not in self.__buffer:
-            chunk = self.__socket.recv(256)
-            if not chunk:
-                raise DeviceError("connection closed by the device")
-            self.__buffer += chunk
-        line, _, self.__buffer = self.__buffer.partition(b"\n")
-        return line.decode("ascii", errors="replace").strip()
-
-    def __drain(self) -> bool:
-        """
-        Drop any unread data, such as late answers to a previous command.
-
-        Returns
-        -------
-        bool
-            Whether the connection is still open.
-        """
-        self.__buffer = b""
-        self.__socket.setblocking(False)
-        try:
-            while self.__socket.recv(256):
-                pass
-            return False
-        except (BlockingIOError, InterruptedError):
-            return True
-        except OSError:
-            return False
-        finally:
-            self.__socket.settimeout(self.__timeout)
+        with socket.create_connection((self.__address, self.__port), timeout=self.__timeout) as sock:
+            sock.sendall(command.encode("ascii"))
+            buffer = b""
+            while True:
+                while b"\n" not in buffer:
+                    chunk = sock.recv(256)
+                    if not chunk:
+                        raise DeviceError("connection closed by the device")
+                    buffer += chunk
+                raw, _, buffer = buffer.partition(b"\n")
+                line = raw.decode("ascii", errors="replace").strip()
+                if line and (line.startswith(prefix) or line[:2] not in ANSWER_PREFIXES):
+                    return line
+                logger.debug("Skipping stale answer: %s", line)

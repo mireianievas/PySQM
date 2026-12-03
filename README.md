@@ -111,7 +111,9 @@ Each measurement averages `PYSQM_MEASURES_TO_AVERAGE` readings (`rx`).
 - At frequencies below 30 Hz, the frequency is computed from the measured period, which is more accurate.
 - The timestamp is the middle of the acquisition.
 
-Commands that get no valid answer are retried up to 10 times, reopening the connection each time. A failed measurement is skipped, never written.
+Following the SQM-LE manual, every command (`ix`, `cx`, `rx`) opens its own TCP connection and closes it as soon as the answer is read. The device serves one connection at a time, so between readings it stays free for other programs (e.g. Unihedron Device Manager). Commands that get no valid answer are retried up to 10 times, 2 s apart. A failed measurement is skipped, never written.
+
+Each `rx` value is itself a rolling average of the last 8 sensor readings computed by the device. In very dark skies the sensor needs several seconds per reading, so consecutive `rx` answers can repeat the same value.
 
 ### FTPS upload
 

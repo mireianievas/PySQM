@@ -25,11 +25,7 @@ def test_middle_time_rounds_half_up():
 
 def test_measure(fake_sqm):
     device = SQMLE("127.0.0.1", port=fake_sqm.server_address[1], timeout=2)
-    device.connect()
-    try:
-        measurement = Photometer(device, measures=2, pause=0).measure()
-    finally:
-        device.close()
+    measurement = Photometer(device, measures=2, pause=0).measure()
     assert measurement.msas == pytest.approx(19.29)
     assert measurement.temperature == 27.0
     assert measurement.frequency == 2
@@ -40,9 +36,5 @@ def test_measure(fake_sqm):
 def test_saturated_sensor_is_not_negative_zero(fake_sqm):
     fake_sqm.answers[b"rx"] = "r, 00.00m,0000579292Hz,0000000000c,0000000.000s, 026.1C"
     device = SQMLE("127.0.0.1", port=fake_sqm.server_address[1], timeout=2)
-    device.connect()
-    try:
-        measurement = Photometer(device, measures=1, pause=0).measure()
-    finally:
-        device.close()
+    measurement = Photometer(device, measures=1, pause=0).measure()
     assert f"{measurement.msas:.3f}" == "0.000"

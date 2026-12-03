@@ -12,6 +12,8 @@ Version 1.0.0
 		Failed measurements are skipped instead of repeating the previous record.
 		Outlier filter now works with negative values (temperatures below 0 C).
 		Fixed SQM-LE network discovery.
+		One short TCP connection per command, as recommended by the SQM-LE manual.
+		Skip stale answers; write saturated readings as 0.000 instead of -0.000.
 
 
 Version 0.3.1
