@@ -24,7 +24,7 @@ class FakeSQMLE(socketserver.ThreadingTCPServer):
 
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), _Handler)
-        self.answers = {b"ix": IX, b"cx": CX, b"rx": RX}
+        self.answers = {b"ix": IX, b"cx": CX, b"rx": RX, b"r1x": RX + ", 19.31m,F"}
         self.garbage = 0
         self.stale = b""
         self.commands: list[bytes] = []
@@ -41,7 +41,7 @@ class _Handler(socketserver.BaseRequestHandler):
 
     def __serve(self, server: FakeSQMLE) -> None:
         server.connections += 1
-        while command := self.request.recv(2):
+        while command := self.request.recv(16):
             server.commands.append(command)
             if server.stale:
                 self.request.sendall(server.stale)

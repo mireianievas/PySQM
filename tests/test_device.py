@@ -25,6 +25,28 @@ def test_parse_reading_uses_period_at_low_frequency():
     assert reading.frequency == pytest.approx(2.5)
 
 
+def test_parse_r1x_freshness():
+    assert SQMLE.parse_reading(RX + ", 19.31m,F").fresh
+    assert SQMLE.parse_reading(RX + ", 19.31m,P").fresh
+    assert not SQMLE.parse_reading(RX + ", 19.31m,S").fresh
+    assert SQMLE.parse_reading(RX + ",00003290").fresh
+
+
+def test_saturated_reading():
+    assert SQMLE.parse_reading("r, 00.00m,0000579292Hz,0000000000c,0000000.000s, 026.1C").saturated
+    assert SQMLE.parse_reading("r,-09.42m,0000005915Hz,0000000000c,0000000.000s, 027.0C").saturated
+    assert not SQMLE.parse_reading(RX).saturated
+
+
+@pytest.mark.parametrize("feature, command", [(23, b"rx"), (58, b"r1x"), (75, b"r1x")])
+def test_reading_command_depends_on_firmware(fake_sqm, feature, command):
+    fake_sqm.answers[b"ix"] = f"i,00000004,00000003,{feature:08d},00000413"
+    device = make_device(fake_sqm)
+    device.read_metadata()
+    device.read()
+    assert fake_sqm.commands == [b"ix", b"cx", b"rx", command]
+
+
 def test_read_metadata(fake_sqm):
     metadata = make_device(fake_sqm).read_metadata()
     assert (metadata.protocol_number, metadata.model_number) == (4, 3)

@@ -10,6 +10,8 @@ logger = logging.getLogger(__name__)
 DEFAULT_PORT = 10001
 DISCOVERY_PORT = 30718
 ANSWER_PREFIXES = ("i,", "c,", "r,")
+# First firmware feature version answering ``r1x``, which tells whether a reading is fresh or stale.
+FRESHNESS_FEATURE = 58
 
 
 class DeviceError(Exception):
@@ -31,13 +33,24 @@ class Metadata:
 
 @dataclass(frozen=True)
 class Reading:
-    """A single ``rx`` reading."""
+    """
+    A single reading.
+
+    ``fresh`` is false when the device reports (``r1x``) that the reading did not change since the previous request,
+    because in a very dark sky the sensor had not gathered enough light yet.
+    """
 
     msas: float
     frequency: float
     counts: float
     period: float
     temperature: float
+    fresh: bool = True
+
+    @property
+    def saturated(self) -> bool:
+        """Whether the sensor reached its upper brightness limit (0.00 mag/arcsec² or less, e.g. in daylight)."""
+        return self.msas <= 0
 
 
 class SQMLE:
@@ -75,6 +88,7 @@ class SQMLE:
         self.__timeout = timeout
         self.__retries = retries
         self.__retry_pause = retry_pause
+        self.__reading_command = "rx"
 
     @property
     def address(self) -> str:
@@ -82,18 +96,23 @@ class SQMLE:
         return self.__address
 
     def read_metadata(self) -> Metadata:
-        """Read the identification (``ix``), calibration (``cx``) and a test reading (``rx``)."""
+        """
+        Read the identification (``ix``), calibration (``cx``) and a test reading (``rx``).
+
+        Devices with firmware feature 58 or later are then read with ``r1x``, which also reports freshness.
+        """
         ix_readout = self.__query("ix", "i,", self.parse_metadata)
         cx_readout = self.__query("cx", "c,", lambda line: None)
         rx_readout = self.__query("rx", "r,", self.parse_reading)
         protocol, model, feature, serial = self.parse_metadata(ix_readout)
+        self.__reading_command = "r1x" if feature >= FRESHNESS_FEATURE else "rx"
         logger.info("Sensor info: %s", ix_readout)
         logger.info("Calibration info: %s", cx_readout)
         return Metadata(protocol, model, feature, serial, ix_readout, cx_readout, rx_readout)
 
     def read(self) -> Reading:
-        """Take one reading (``rx``)."""
-        line = self.__query("rx", "r,", self.parse_reading)
+        """Take one reading (``r1x`` if supported, otherwise ``rx``)."""
+        line = self.__query(self.__reading_command, "r,", self.parse_reading)
         logger.debug("Data: %s", line)
         return self.parse_reading(line)
 
@@ -112,7 +131,12 @@ class SQMLE:
 
     @staticmethod
     def parse_reading(line: str) -> Reading:
-        """Parse an ``rx`` answer such as ``r, 19.29m,0000000002Hz,0000000000c,0000000.000s, 027.0C``."""
+        """
+        Parse an ``rx`` or ``r1x`` answer.
+
+        For example ``r, 19.29m,0000000002Hz,0000000000c,0000000.000s, 027.0C``; ``r1x`` appends the unaveraged reading
+        and the freshness flag (``F``/``P`` fresh, ``S`` stale): ``..., 027.0C, 19.31m,S``.
+        """
         fields = line.replace(" ", "").strip().split(",")
         msas = float(fields[1].removesuffix("m"))
         frequency = float(fields[2].removesuffix("Hz"))
@@ -122,7 +146,8 @@ class SQMLE:
         # At low light the frequency resolution is poor: the period is more accurate.
         if frequency < 30 and period > 0:
             frequency = 1 / period
-        return Reading(msas, frequency, counts, period, temperature)
+        fresh = not (len(fields) > 7 and fields[7] == "S")
+        return Reading(msas, frequency, counts, period, temperature, fresh)
 
     @staticmethod
     def discover(timeout: float = 3) -> str:

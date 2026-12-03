@@ -2,8 +2,14 @@ from datetime import datetime, timezone
 
 import pytest
 
-from pysqm.device import SQMLE
+from pysqm.device import SQMLE, Reading
 from pysqm.photometer import Photometer
+
+
+@pytest.fixture(autouse=True)
+def no_pause(monkeypatch):
+    """Skip the pause between readings."""
+    monkeypatch.setattr("pysqm.photometer.time.sleep", lambda seconds: None)
 
 
 def test_filtered_mean_discards_outliers():
@@ -33,8 +39,35 @@ def test_measure(fake_sqm):
     assert measurement.utc.tzinfo is timezone.utc
 
 
-def test_saturated_sensor_is_not_negative_zero(fake_sqm):
-    fake_sqm.answers[b"rx"] = "r, 00.00m,0000579292Hz,0000000000c,0000000.000s, 026.1C"
-    device = SQMLE("127.0.0.1", port=fake_sqm.server_address[1], timeout=2)
-    measurement = Photometer(device, measures=1, pause=0).measure()
-    assert f"{measurement.msas:.3f}" == "0.000"
+class FakeDevice:
+    """Device returning predefined readings."""
+
+    def __init__(self, readings: list[Reading]) -> None:
+        self.readings = list(readings)
+
+    def read(self) -> Reading:
+        return self.readings.pop(0)
+
+
+def reading(msas: float, fresh: bool = True) -> Reading:
+    return Reading(msas=msas, frequency=10, counts=1, period=0.1, temperature=5, fresh=fresh)
+
+
+def measure(readings: list[Reading]):
+    return Photometer(FakeDevice(readings), measures=len(readings), pause=0).measure()
+
+
+def test_saturated_measurement_is_skipped():
+    assert measure([reading(0), reading(0), reading(-1.2)]) is None
+
+
+def test_saturated_readings_are_ignored():
+    assert measure([reading(0), reading(18.0), reading(18.0)]).msas == pytest.approx(18.0)
+
+
+def test_stale_readings_are_ignored():
+    assert measure([reading(21.0), reading(21.0, fresh=False), reading(21.2)]).msas == pytest.approx(21.1, abs=0.01)
+
+
+def test_all_stale_uses_latest_reading():
+    assert measure([reading(21.3, fresh=False), reading(21.4, fresh=False)]).msas == pytest.approx(21.4)

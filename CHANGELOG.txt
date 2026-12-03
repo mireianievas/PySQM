@@ -4,7 +4,7 @@ Version 1.0.0
 		Configuration only through PYSQM_* environment variables (config.py removed).
 		Only the SQM-LE (network) is supported; SQM-LU/serial support removed.
 		Removed plots, statistics file, MySQL, email and data center support.
-		Docker image (python:3-alpine) and Compose files, published to ghcr.io.
+		Docker image (python:3.15-alpine) and Compose files, published to ghcr.io.
 		Periodic upload of the current data file over FTPS (replaces pysqm-cdf).
 	read:
 		Same .dat files, header and record format as before.
@@ -13,7 +13,9 @@ Version 1.0.0
 		Outlier filter now works with negative values (temperatures below 0 C).
 		Fixed SQM-LE network discovery.
 		One short TCP connection per command, as recommended by the SQM-LE manual.
-		Skip stale answers; write saturated readings as 0.000 instead of -0.000.
+		Skip stale answers left over by an interrupted client.
+		Use r1x (firmware >= 58) and ignore stale readings in dark skies.
+		Ignore saturated readings; write no record when the sensor is saturated (daylight).
 
 
 Version 0.3.1

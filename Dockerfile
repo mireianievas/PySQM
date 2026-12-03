@@ -1,7 +1,7 @@
 # PySQM container
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-FROM python:3-alpine
+FROM python:3.15-alpine
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

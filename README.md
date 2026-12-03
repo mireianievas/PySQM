@@ -29,7 +29,7 @@ It is written for Python 3 using only the standard library, and runs as a Docker
 ### Prerequisites
 
 - An SQM-LE reachable over TCP from the host running PySQM.
-- Docker with Compose, or Python 3.10 or later.
+- Docker with Compose, or Python 3.10 or later (the Docker image uses Python 3.15).
 
 ### Configuration
 
@@ -104,16 +104,17 @@ The fields are UTC date and time, local date and time, temperature (°C), counts
 
 ### Measurements
 
-Each measurement averages `PYSQM_MEASURES_TO_AVERAGE` readings (`rx`).
+Each measurement averages `PYSQM_MEASURES_TO_AVERAGE` readings. Each reading is itself a rolling average of the device's last 8 sensor samples.
 
+- Readings come from `r1x` on firmware feature 58 or later, and from `rx` on older firmware. `r1x` also says whether a reading is fresh or stale: in a very dark sky the sensor needs several seconds per sample, so the device can return the same value again.
+- Stale readings are ignored. If all the readings of a measurement are stale, the most recent one is used.
+- Saturated readings (0.00 mag/arcsec² or less, the sensor's upper brightness limit) are ignored. If all readings are saturated, as in daylight, no record is written; the log notes when recording stops and resumes.
 - For each quantity, readings further than min(20% of the median, 3σ + 0.1) from the median are discarded. The rest are averaged; if none remain, the median is used.
 - Brightness is averaged as flux and converted back to mag/arcsec².
 - At frequencies below 30 Hz, the frequency is computed from the measured period, which is more accurate.
 - The timestamp is the middle of the acquisition.
 
-Following the SQM-LE manual, every command (`ix`, `cx`, `rx`) opens its own TCP connection and closes it as soon as the answer is read. The device serves one connection at a time, so between readings it stays free for other programs (e.g. Unihedron Device Manager). Commands that get no valid answer are retried up to 10 times, 2 s apart. A failed measurement is skipped, never written.
-
-Each `rx` value is itself a rolling average of the last 8 sensor readings computed by the device. In very dark skies the sensor needs several seconds per reading, so consecutive `rx` answers can repeat the same value.
+Following the SQM-LE manual, every command opens its own TCP connection and closes it as soon as the answer is read. The device serves one connection at a time, so between readings it stays free for other programs (e.g. Unihedron Device Manager). Commands that get no valid answer are retried up to 10 times, 2 s apart. A failed measurement is skipped, never written. The header always shows the `rx` test readout, as the standard requires.
 
 ### FTPS upload
 

@@ -42,27 +42,37 @@ class Photometer:
         self.__measures = measures
         self.__pause = pause
 
-    def measure(self) -> Measurement:
-        """Take the configured number of readings and average them, discarding outliers."""
-        temperature, counts, frequency, flux = [], [], [], []
+    def measure(self) -> Measurement | None:
+        """
+        Take the configured number of readings and average them, discarding outliers.
+
+        Saturated readings are ignored, and so are stale ones when fresh readings are available: in a very dark sky the
+        device can return the same reading several times. If all readings are stale, the most recent one is used.
+
+        Returns
+        -------
+        Measurement or None
+            The measurement, or None if the sensor was saturated (daylight) during all the readings.
+        """
+        readings = []
         start = datetime.now(timezone.utc)
         for remaining in range(self.__measures - 1, -1, -1):
             reading_start = time.monotonic()
-            reading = self.__device.read()
-            temperature.append(reading.temperature)
-            counts.append(reading.counts)
-            frequency.append(reading.frequency)
-            flux.append(10 ** (-0.4 * reading.msas))
+            readings.append(self.__device.read())
             if remaining:
                 time.sleep(max(1.0, self.__pause - (time.monotonic() - reading_start)))
         elapsed = int((datetime.now(timezone.utc) - start).total_seconds())
+
+        valid = [reading for reading in readings if not reading.saturated]
+        if not valid:
+            return None
+        used = [reading for reading in valid if reading.fresh] or valid[-1:]
         return Measurement(
             utc=self.middle_time(start, elapsed),
-            temperature=self.filtered_mean(temperature),
-            counts=self.filtered_mean(counts),
-            frequency=self.filtered_mean(frequency),
-            # Adding 0.0 turns -0.0 (saturated sensor, 0 mag) into 0.0, so it is not written as "-0.000".
-            msas=-2.5 * math.log10(self.filtered_mean(flux)) + 0.0,
+            temperature=self.filtered_mean([reading.temperature for reading in used]),
+            counts=self.filtered_mean([reading.counts for reading in used]),
+            frequency=self.filtered_mean([reading.frequency for reading in used]),
+            msas=-2.5 * math.log10(self.filtered_mean([10 ** (-0.4 * reading.msas) for reading in used])),
         )
 
     @staticmethod

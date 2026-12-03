@@ -91,6 +91,7 @@ class Application:
     def __loop(settings: Settings, device: SQMLE, datafile: DataFile) -> None:
         """Measure and store forever."""
         photometer = Photometer(device, settings.measures_to_average)
+        saturated = False
         while True:
             start = time.monotonic()
             try:
@@ -99,6 +100,14 @@ class Application:
                 logger.error("Measurement failed: %s; retrying in %d s", exc, RECONNECT_DELAY)
                 time.sleep(RECONNECT_DELAY)
                 continue
-            datafile.write(measurement)
-            logger.info("%s", datafile.format_record(measurement).rstrip())
+            if measurement is None:
+                if not saturated:
+                    logger.info("Sensor saturated (daylight): no records until it gets darker")
+                saturated = True
+            else:
+                if saturated:
+                    logger.info("Sensor no longer saturated: recording resumed")
+                saturated = False
+                datafile.write(measurement)
+                logger.info("%s", datafile.format_record(measurement).rstrip())
             time.sleep(max(1.0, settings.delay_between_measures - (time.monotonic() - start)))
