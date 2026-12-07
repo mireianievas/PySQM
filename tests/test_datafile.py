@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 import pytest
 
@@ -66,40 +66,75 @@ def test_format_record(settings, metadata, measurement):
 @pytest.mark.parametrize(
     "utc, night",
     [
-        (datetime(2026, 12, 3, 22, 0, tzinfo=timezone.utc), "20261203"),
-        (datetime(2026, 12, 4, 10, 59, 59, tzinfo=timezone.utc), "20261203"),
-        (datetime(2026, 12, 4, 11, 0, tzinfo=timezone.utc), "20261204"),
+        (datetime(2026, 12, 3, 22, 0, tzinfo=timezone.utc), date(2026, 12, 3)),
+        (datetime(2026, 12, 4, 10, 59, 59, tzinfo=timezone.utc), date(2026, 12, 3)),
+        (datetime(2026, 12, 4, 11, 0, tzinfo=timezone.utc), date(2026, 12, 4)),
     ],
 )
 def test_night_changes_at_local_noon(settings, metadata, utc, night):
-    paths = DataFile(settings, metadata).paths(utc)
-    assert paths.daily == settings.data_dir / "datos_diarios" / f"{night}_120000_SQM-SCHIAP.dat"
+    assert DataFile(settings, metadata).night(utc) == night
 
 
 def test_paths_month_follows_night(settings, metadata):
     paths = DataFile(settings, metadata).paths(datetime(2026, 4, 1, 3, 0, tzinfo=timezone.utc))
     assert paths.monthly == settings.data_dir / "SQM_SCHIAP_2026-03.dat"
-    assert paths.daily.name == "20260331_120000_SQM-SCHIAP.dat"
     assert paths.current == settings.data_dir / "SQM_SCHIAP.dat"
 
 
 def test_write(settings: Settings, metadata, measurement):
-    settings.daily_data_dir.mkdir()
     datafile = DataFile(settings, metadata)
     datafile.write(measurement)
     paths = datafile.write(replace(measurement, msas=19.3))
     expected = EXPECTED_HEADER + EXPECTED_RECORD + EXPECTED_RECORD.replace("19.290", "19.300")
     assert paths.monthly.read_bytes() == expected.encode()
-    assert paths.daily.read_bytes() == expected.encode()
     assert paths.current.read_bytes() == expected.encode()
     assert not paths.current.with_name(paths.current.name + ".tmp").exists()
+    assert sorted(settings.data_dir.iterdir()) == sorted([paths.current, paths.monthly])
 
 
-def test_current_follows_new_night(settings, metadata, measurement):
-    settings.daily_data_dir.mkdir()
+def test_current_starts_again_each_night(settings, metadata, measurement):
     datafile = DataFile(settings, metadata)
     datafile.write(measurement)
-    paths = datafile.write(replace(measurement, utc=datetime(2026, 12, 4, 22, 0, tzinfo=timezone.utc)))
-    assert paths.current.read_bytes() == paths.daily.read_bytes()
-    assert paths.current.read_text().count("# END OF HEADER") == 1
+    next_night = replace(measurement, utc=datetime(2026, 12, 4, 22, 0, tzinfo=timezone.utc))
+    paths = datafile.write(next_night)
+    assert paths.current.read_text() == EXPECTED_HEADER + datafile.format_record(next_night)
     assert len(paths.monthly.read_text().splitlines()) == 37
+
+
+def test_restart_in_same_night_appends(settings, metadata, measurement):
+    DataFile(settings, metadata).write(measurement)
+    paths = DataFile(settings, metadata).write(replace(measurement, msas=19.3))
+    assert paths.current.read_text() == EXPECTED_HEADER + EXPECTED_RECORD + EXPECTED_RECORD.replace("19.290", "19.300")
+
+
+def test_restart_in_new_night_starts_again(settings, metadata, measurement):
+    DataFile(settings, metadata).write(measurement)
+    datafile = DataFile(settings, metadata)
+    next_night = replace(measurement, utc=datetime(2026, 12, 5, 1, 0, tzinfo=timezone.utc))
+    paths = datafile.write(next_night)
+    assert paths.current.read_text() == EXPECTED_HEADER + datafile.format_record(next_night)
+
+
+def test_current_without_records_starts_again(settings, metadata, measurement):
+    datafile = DataFile(settings, metadata)
+    datafile.current_path.write_text(EXPECTED_HEADER)
+    datafile.write(measurement)
+    assert datafile.current_path.read_text() == EXPECTED_HEADER + EXPECTED_RECORD
+
+
+def test_cut_line_is_completed(settings, metadata, measurement):
+    datafile = DataFile(settings, metadata)
+    datafile.write(measurement)
+    paths = datafile.paths(measurement.utc)
+    for path in (paths.monthly, paths.current):
+        path.write_bytes(path.read_bytes()[:-10])
+    DataFile(settings, metadata).write(measurement)
+    for path in (paths.monthly, paths.current):
+        assert path.read_text().endswith(EXPECTED_RECORD[:-10] + "\n" + EXPECTED_RECORD)
+
+
+def test_current_not_utf8_starts_again(settings, metadata, measurement):
+    datafile = DataFile(settings, metadata)
+    datafile.current_path.write_bytes(b"# Location name: Citt\xe0\n")
+    datafile.write(measurement)
+    assert datafile.current_path.read_text() == EXPECTED_HEADER + EXPECTED_RECORD

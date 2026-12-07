@@ -3,7 +3,7 @@
 import os
 import threading
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from pysqm.device import Metadata
@@ -56,17 +56,16 @@ class DataPaths:
     """Files written for a measurement."""
 
     monthly: Path
-    daily: Path
     current: Path
 
 
 class DataFile:
     """
-    Writer of the monthly, daily and current data files.
+    Writer of the monthly and current data files.
 
-    Each measurement is appended to the monthly and the daily (night) file, which get the standard header when
-    created; the current file is then replaced with a copy of the daily file. A night runs from local noon to local
-    noon, local time being UTC plus a fixed offset with no daylight saving.
+    Each measurement is appended to the monthly file and to the current (night) file. Both get the standard header
+    when created, and the current file starts again with a new header when a new night begins. A night runs from local
+    noon to local noon, local time being UTC plus a fixed offset with no daylight saving.
 
     Parameters
     ----------
@@ -80,11 +79,12 @@ class DataFile:
         self.__settings = settings
         self.__metadata = metadata
         self.__local_tz = timezone(timedelta(hours=settings.local_timezone))
+        self.__current_night: date | None = None
         self.lock = threading.Lock()
 
     @property
     def current_path(self) -> Path:
-        """File holding a copy of the data of the current night."""
+        """File holding the data of the current night."""
         settings = self.__settings
         return settings.data_dir / f"{settings.device_shorttype}_{settings.observatory_name}.dat"
 
@@ -115,12 +115,46 @@ class DataFile:
     def format_record(self, measurement: Measurement) -> str:
         """Data line of a measurement."""
         utc = measurement.utc.astimezone(timezone.utc)
-        local = utc.astimezone(self.__local_tz)
+        local = self.local_time(utc)
         return (
             f"{utc:%Y-%m-%dT%H:%M:%S}.000;{local:%Y-%m-%dT%H:%M:%S}.000;"
             f"{measurement.temperature:.2f};{measurement.counts:.3f};"
             f"{measurement.frequency:.3f};{measurement.msas:.3f}\n"
         )
+
+    def local_time(self, utc: datetime) -> datetime:
+        """
+        Local time of a timezone-aware time.
+
+        Parameters
+        ----------
+        utc : datetime
+            Timezone-aware time.
+        """
+        return utc.astimezone(self.__local_tz)
+
+    def night(self, utc: datetime) -> date:
+        """
+        Night a time belongs to: the date of the local noon that starts it.
+
+        Parameters
+        ----------
+        utc : datetime
+            Timezone-aware time.
+        """
+        return (self.local_time(utc) - timedelta(hours=12)).date()
+
+    def monthly_path(self, night: date) -> Path:
+        """
+        Monthly file holding a night: the one of the month in which the night starts.
+
+        Parameters
+        ----------
+        night : date
+            Date of the noon that starts the night.
+        """
+        settings = self.__settings
+        return settings.data_dir / f"{settings.device_shorttype}_{settings.observatory_name}_{night:%Y-%m}.dat"
 
     def paths(self, utc: datetime) -> DataPaths:
         """
@@ -131,15 +165,7 @@ class DataFile:
         utc : datetime
             Timezone-aware time of the measurement.
         """
-        settings = self.__settings
-        night = (utc.astimezone(self.__local_tz) - timedelta(hours=12)).date()
-        name = settings.observatory_name
-        short = settings.device_shorttype
-        return DataPaths(
-            monthly=settings.data_dir / f"{short}_{name}_{night:%Y-%m}.dat",
-            daily=settings.daily_data_dir / f"{night:%Y%m%d}_120000_{short}-{name}.dat",
-            current=self.current_path,
-        )
+        return DataPaths(monthly=self.monthly_path(self.night(utc)), current=self.current_path)
 
     def write(self, measurement: Measurement) -> DataPaths:
         """
@@ -156,21 +182,48 @@ class DataFile:
             Files that were written.
         """
         paths = self.paths(measurement.utc)
+        night = self.night(measurement.utc)
         record = self.format_record(measurement)
         with self.lock:
-            for path in (paths.monthly, paths.daily):
-                self.__append(path, record)
-            temporary = paths.current.with_name(paths.current.name + ".tmp")
-            temporary.write_bytes(paths.daily.read_bytes())
-            os.replace(temporary, paths.current)
+            self.__append(paths.monthly, record)
+            if self.__current_night is None:
+                self.__current_night = self.__last_night(paths.current)
+            if night == self.__current_night:
+                self.__append(paths.current, record)
+            else:
+                # A new night: replace the file at once, so that the uploader never sees a partial one.
+                temporary = paths.current.with_name(paths.current.name + ".tmp")
+                temporary.write_text(self.header() + record, encoding="utf-8", newline="\n")
+                os.replace(temporary, paths.current)
+                self.__current_night = night
         return paths
 
     def __append(self, path: Path, record: str) -> None:
         """Append a record, writing the header first if the file is new or empty."""
-        with path.open("a", encoding="utf-8", newline="\n") as file:
+        with path.open("ab+") as file:
             if file.tell() == 0:
-                file.write(self.header())
-            file.write(record)
+                file.write(self.header().encode())
+            else:
+                # Complete a line cut by a crash, so that the new record is not glued to it.
+                file.seek(-1, os.SEEK_END)
+                if file.read(1) != b"\n":
+                    file.write(b"\n")
+            file.write(record.encode())
+
+    def __last_night(self, path: Path) -> date | None:
+        """Night of the last record of a data file, or None if it has no records."""
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            return None
+        for line in reversed(lines):
+            if line.strip() and not line.startswith("#"):
+                try:
+                    utc = datetime.fromisoformat(line.split(";", 1)[0]).replace(tzinfo=timezone.utc)
+                except ValueError:
+                    return None
+                return self.night(utc)
+        return None
 
     @staticmethod
     def __timezone_label(offset: int | float) -> str:

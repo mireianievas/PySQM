@@ -13,7 +13,6 @@ def ftp_settings(settings):
 
 
 def test_upload(ftp_settings, metadata, measurement):
-    ftp_settings.daily_data_dir.mkdir()
     datafile = DataFile(ftp_settings, metadata)
     datafile.write(measurement)
     with mock.patch("pysqm.uploader.ftplib.FTP_TLS") as ftp_class:
@@ -35,7 +34,6 @@ def test_upload_without_data(ftp_settings, metadata):
 
 
 def test_upload_error_is_logged(ftp_settings, metadata, measurement, caplog):
-    ftp_settings.daily_data_dir.mkdir()
     datafile = DataFile(ftp_settings, metadata)
     datafile.write(measurement)
     with mock.patch("pysqm.uploader.ftplib.FTP_TLS") as ftp_class:

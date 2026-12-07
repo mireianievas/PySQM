@@ -7,4 +7,4 @@ Copyright (c) 2020-2026 Società Astronomica G.V. Schiaparelli
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"

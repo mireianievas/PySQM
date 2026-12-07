@@ -35,7 +35,6 @@ class Settings:
     local_timezone: int | float = 0
     offset_calibration: int | float = 0
     data_dir: Path = Path("/app/data")
-    daily_data_dir: Path | None = None
     log_level: str = "INFO"
     ftp_host: str = ""
     ftp_port: int = 21
@@ -63,8 +62,6 @@ class Settings:
             raise SettingsError(f"{PREFIX}FTP_INTERVAL must be positive")
         if not self.device_id:
             object.__setattr__(self, "device_id", f"SQM_LE-{self.observatory_name}")
-        if self.daily_data_dir is None:
-            object.__setattr__(self, "daily_data_dir", self.data_dir / "datos_diarios")
 
     @property
     def ftp_enabled(self) -> bool:
@@ -82,7 +79,6 @@ class Settings:
             Variables to read, by default ``os.environ``.
         """
         reader = _EnvReader(os.environ if env is None else env)
-        daily_data_dir = reader.string("DAILY_DATA_DIR")
         return cls(
             observatory_name=reader.string("OBSERVATORY_NAME", required=True),
             latitude=reader.number("LATITUDE", required=True),
@@ -98,7 +94,6 @@ class Settings:
             local_timezone=reader.number("LOCAL_TIMEZONE", 0),
             offset_calibration=reader.number("OFFSET_CALIBRATION", 0),
             data_dir=Path(reader.string("DATA_DIR", "/app/data")),
-            daily_data_dir=Path(daily_data_dir) if daily_data_dir else None,
             log_level=reader.string("LOG_LEVEL", "INFO").upper(),
             ftp_host=reader.string("FTP_HOST"),
             ftp_port=reader.integer("FTP_PORT", 21),

@@ -12,6 +12,7 @@ It is written for Python 3 using only the standard library, and runs as a Docker
 - [Details](#details)
   - [Data files](#data-files)
   - [Measurements](#measurements)
+  - [Statistics](#statistics)
   - [FTPS upload](#ftps-upload)
   - [Development](#development)
   - [Credits](#credits)
@@ -20,7 +21,8 @@ It is written for Python 3 using only the standard library, and runs as a Docker
 
 - Continuous acquisition from an SQM-LE over TCP (port 10001), with automatic discovery on the local network if no address is given.
 - Each measurement is the outlier-filtered average of several readings.
-- Monthly, daily (per night) and "current" `.dat` files in the NSBM 1.0 format.
+- Monthly and "current night" `.dat` files in the NSBM 1.0 format.
+- Summary statistics of each night (median sky brightness of the darkest measurements and more) in a statistics file.
 - Optional periodic upload of the current file with explicit FTPS (certificate verification and encrypted data channel).
 - Configuration through environment variables only. No runtime dependencies besides Python 3.
 
@@ -50,8 +52,7 @@ All settings are environment variables. With Docker, copy [`app.env.example`](ap
 | `PYSQM_MEASURES_TO_AVERAGE` | `5` | Readings averaged in each measurement. They are taken about 10 s apart. |
 | `PYSQM_DELAY_BETWEEN_MEASURES` | `10` | Minimum seconds between the start of two measurements. |
 | `PYSQM_LOCAL_TIMEZONE` | `0` | Fixed UTC offset of the local time, in hours. No daylight saving (e.g. `1` for Central Europe). |
-| `PYSQM_DATA_DIR` | `/app/data` | Directory of the monthly and current files. |
-| `PYSQM_DAILY_DATA_DIR` | `<data dir>/datos_diarios` | Directory of the daily files. |
+| `PYSQM_DATA_DIR` | `/app/data` | Directory of the data and statistics files. |
 | `PYSQM_LOG_LEVEL` | `INFO` | Log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`). |
 | `PYSQM_FTP_HOST` | *(empty)* | FTP server for the upload. Leave empty to disable it. |
 | `PYSQM_FTP_PORT` | `21` | FTP server port. |
@@ -86,15 +87,15 @@ PySQM runs until it receives SIGINT or SIGTERM. If the device does not answer, i
 
 ### Data files
 
-A night runs from local noon to the next local noon. Local time is UTC plus `PYSQM_LOCAL_TIMEZONE`. Each measurement is appended to two files, and a copy of the night file is then made:
+A night runs from local noon to the next local noon. Local time is UTC plus `PYSQM_LOCAL_TIMEZONE`. Each measurement is appended to two files:
 
 | File | Path | Content |
 |---|---|---|
 | Monthly | `<data dir>/<short>_<name>_YYYY-MM.dat` | All nights starting in that month. |
-| Daily | `<daily dir>/YYYYMMDD_120000_<short>-<name>.dat` | One night, named after the date of its first noon. |
-| Current | `<data dir>/<short>_<name>.dat` | Copy of the current night's daily file, replaced atomically after each measurement. |
+| Current | `<data dir>/<short>_<name>.dat` | The current night only. It starts again, with a new header, at the first measurement of each night. |
+| Statistics | `<data dir>/Statistics_<short>_<name>.dat` | One line of [statistics](#statistics) per night. |
 
-Monthly and daily files start with the 35-line NSBM 1.0 header. It holds the site, the device serial number and firmware, and the raw `ix`, `rx` and `cx` test readouts taken at startup. Each measurement is one line:
+Monthly and current files start with the 35-line NSBM 1.0 header. It holds the site, the device serial number and firmware, and the raw `ix`, `rx` and `cx` test readouts taken at startup. Each measurement is one line:
 
 ```
 2026-12-03T22:15:30.000;2026-12-03T23:15:30.000;12.50;0.000;2.000;19.290
@@ -115,6 +116,23 @@ Each measurement averages `PYSQM_MEASURES_TO_AVERAGE` readings. Each reading is 
 - The timestamp is the middle of the acquisition.
 
 Following the SQM-LE manual, every command opens its own TCP connection and closes it as soon as the answer is read. The device serves one connection at a time, so between readings it stays free for other programs (e.g. Unihedron Device Manager). Commands that get no valid answer are retried up to 10 times, 2 s apart. A failed measurement is skipped, never written. The header always shows the `rx` test readout, as the standard requires.
+
+### Statistics
+
+When the sensor saturates in the morning with the Sun above the horizon, the statistics of the night that has just ended are computed from its monthly file and added to the statistics file. An earlier saturation (e.g. a car light in the night) does not close the night. At startup, PySQM also adds every finished night after the last one already in the file; if the file does not exist, only the last finished night is added. A night without data gets no line, and a line for a night already in the file replaces it. Unreadable lines in the data or statistics files are skipped with a warning.
+
+Only the measurements taken with the Sun more than 18° below the horizon (astronomical night) are used; if there are 10 or fewer, the whole night is. With `n` such measurements, the line holds, separated by `;`:
+
+1. Night (date of the noon that starts it).
+2. `n`.
+3. `N = 1 + n // 25`, the number of best (darkest) measurements.
+4. Median of the `N` best brightness values (mag/arcsec²).
+5. Population standard deviation of the `N` best values divided by √N.
+6. Length of the smoothing window, equal to `N`.
+7. Mean absolute difference between the brightness and the brightness smoothed with a centred Hanning window of `N` measurements (reflected at the ends). It is low on clear, stable nights.
+8. and 9. Minimum and maximum temperature (°C).
+
+The Sun position is computed with the low-precision formulas of the Astronomical Almanac, accurate to about 0.01°.
 
 ### FTPS upload
 

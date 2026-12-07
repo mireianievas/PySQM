@@ -21,7 +21,6 @@ def test_defaults():
     assert settings.measures_to_average == 5
     assert settings.local_timezone == 0
     assert settings.data_dir == Path("/app/data")
-    assert settings.daily_data_dir == Path("/app/data/datos_diarios")
     assert not settings.ftp_enabled
 
 
@@ -32,7 +31,6 @@ def test_all_values():
         "PYSQM_LOCAL_TIMEZONE": "5.5",
         "PYSQM_OFFSET_CALIBRATION": "-0.11",
         "PYSQM_DATA_DIR": "/data",
-        "PYSQM_DAILY_DATA_DIR": "/daily",
         "PYSQM_LOG_LEVEL": "debug",
         "PYSQM_FTP_HOST": "ftp.example.com",
         "PYSQM_FTP_PORT": "2121",
@@ -43,7 +41,6 @@ def test_all_values():
     assert settings.device_id == "my-sqm"
     assert settings.local_timezone == 5.5
     assert settings.offset_calibration == -0.11
-    assert settings.daily_data_dir == Path("/daily")
     assert settings.log_level == "DEBUG"
     assert settings.ftp_enabled and settings.ftp_port == 2121 and settings.ftp_interval == 300
 

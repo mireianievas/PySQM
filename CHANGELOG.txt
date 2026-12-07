@@ -1,3 +1,14 @@
+Version 1.1.0
+	general:
+		Daily files (datos_diarios) are no longer written: the monthly files hold the same data.
+		The current file is written directly and starts again at each night; PYSQM_DAILY_DATA_DIR removed.
+	statistics:
+		Statistics file restored, with the same columns as before, written at dawn and caught up at startup.
+		Sun position computed with the standard library (no pyephem).
+		Col 7 compares each measurement with the smoothed value centred on it (it was half a window early).
+		Values are rounded, not truncated: small errors are no longer written as e.g. 7.8469 instead of 0.0001.
+
+
 Version 1.0.0
 	general:
 		Rewritten for Python 3 (3.10 or later), using only the standard library.

@@ -4,12 +4,14 @@ import logging
 import signal
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 
 from pysqm import __version__
 from pysqm.datafile import DataFile
 from pysqm.device import SQMLE, DeviceError, Metadata
 from pysqm.photometer import Photometer
 from pysqm.settings import Settings, SettingsError
+from pysqm.summary import NightlyStatistics
 from pysqm.uploader import FTPSUploader
 
 logger = logging.getLogger("pysqm")
@@ -51,13 +53,14 @@ class Application:
 
         logger.info("PySQM %s starting for %s", __version__, settings.observatory_name)
         settings.data_dir.mkdir(parents=True, exist_ok=True)
-        settings.daily_data_dir.mkdir(parents=True, exist_ok=True)
 
         device = SQMLE(settings.device_addr)
         uploader: FTPSUploader | None = None
         try:
             metadata = self.__read_metadata(device)
             datafile = DataFile(settings, metadata)
+            nightly = NightlyStatistics(settings, datafile)
+            nightly.catch_up(datafile.night(datetime.now(timezone.utc)) - timedelta(days=1))
             if settings.ftp_enabled:
                 uploader = FTPSUploader(settings, datafile)
                 uploader.start()
@@ -67,7 +70,7 @@ class Application:
                     settings.ftp_host,
                     settings.ftp_interval,
                 )
-            self.__loop(settings, device, datafile)
+            self.__loop(settings, device, datafile, nightly)
         except (KeyboardInterrupt, SystemExit):
             logger.info("Stopping")
         finally:
@@ -88,8 +91,8 @@ class Application:
                 time.sleep(RECONNECT_DELAY)
 
     @staticmethod
-    def __loop(settings: Settings, device: SQMLE, datafile: DataFile) -> None:
-        """Measure and store forever."""
+    def __loop(settings: Settings, device: SQMLE, datafile: DataFile, nightly: NightlyStatistics) -> None:
+        """Measure and store forever; update the statistics when the sensor saturates at dawn."""
         photometer = Photometer(device, settings.measures_to_average)
         saturated = False
         while True:
@@ -103,11 +106,16 @@ class Application:
             if measurement is None:
                 if not saturated:
                     logger.info("Sensor saturated (daylight): no records until it gets darker")
+                    nightly.at_daylight(datetime.now(timezone.utc))
                 saturated = True
             else:
                 if saturated:
                     logger.info("Sensor no longer saturated: recording resumed")
                 saturated = False
-                datafile.write(measurement)
-                logger.info("%s", datafile.format_record(measurement).rstrip())
+                try:
+                    datafile.write(measurement)
+                except OSError as exc:
+                    logger.error("Cannot store the measurement: %s", exc)
+                else:
+                    logger.info("%s", datafile.format_record(measurement).rstrip())
             time.sleep(max(1.0, settings.delay_between_measures - (time.monotonic() - start)))
